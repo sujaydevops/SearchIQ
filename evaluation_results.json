@@ -1,0 +1,6 @@
+{
+  "dataset_size": 10000,
+  "queries_evaluated": 10,
+  "baseline_precision_at_5": 0.8200000000000001,
+  "tfidf_precision_at_5": 0.7
+}

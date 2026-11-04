@@ -1,0 +1,467 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>SearchIQ | Intelligent Document Search</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<div class="app-shell">
+    <header class="topbar">
+        <a href="/" class="brand">⌕ Search<span>IQ</span></a>
+        <span class="online">● Search engine online</span>
+    </header>
+
+    <main>
+        <section class="hero">
+            <div class="eyebrow">INTELLIGENT DOCUMENT DISCOVERY</div>
+            <h1>Find knowledge <span>faster.</span></h1>
+            <p>Explore thousands of indexed discussions using advanced information retrieval algorithms.</p>
+
+            <form id="searchForm" class="search-panel">
+                <div class="search-row">
+                    <div class="input-container">
+                        <span class="search-icon">⌕</span>
+                        <input id="searchInput" type="search"
+                            placeholder="Search documents, topics, ideas..."
+                            autocomplete="off" maxlength="200"
+                            aria-label="Search documents">
+                        <div id="suggestions" class="suggestions hidden"></div>
+                    </div>
+                    <button type="submit" id="searchButton" class="primary-btn">
+                        Search
+                    </button>
+                </div>
+                <div class="search-options">
+                    <label for="algorithm">Ranking algorithm</label>
+                    <select id="algorithm">
+                        <option value="hybrid">Hybrid (BM25 + TF-IDF)</option>
+                        <option value="bm25">BM25</option>
+                        <option value="tfidf">TF-IDF</option>
+                    </select>
+                    <span class="search-hint">Press Enter to search</span>
+                </div>
+            </form>
+
+            <div class="popular">
+                <span>Try searching:</span>
+                <button type="button" class="topic"
+                    data-query="space exploration NASA">Space exploration</button>
+                <button type="button" class="topic"
+                    data-query="computer graphics rendering">Computer graphics</button>
+                <button type="button" class="topic"
+                    data-query="motorcycle engine riding">Motorcycles</button>
+                <button type="button" class="topic"
+                    data-query="medical research treatment">Medical research</button>
+            </div>
+        </section>
+
+        <section class="stats">
+            <div class="stat">
+                <strong id="documentCount">—</strong>
+                <span>Indexed documents</span>
+            </div>
+            <div class="stat">
+                <strong id="categoryCount">—</strong>
+                <span>Categories</span>
+            </div>
+            <div class="stat">
+                <strong>3</strong>
+                <span>Ranking algorithms</span>
+            </div>
+        </section>
+
+        <section class="results-section">
+            <div class="results-header">
+                <div>
+                    <h2>Search results</h2>
+                    <p id="resultsInfo">Enter a query to discover documents.</p>
+                </div>
+                <span id="searchTime" class="time-label"></span>
+            </div>
+
+            <div id="loading" class="loading hidden">Searching documents...</div>
+            <div id="results" class="results">
+                <div class="empty-state">
+                    <div class="empty-icon">⌕</div>
+                    <h3>Ready to explore?</h3>
+                    <p>Search the collection or select a suggested topic.</p>
+                </div>
+            </div>
+            <div id="pagination" class="pagination hidden"></div>
+        </section>
+    </main>
+
+    <footer>
+        <span>SearchIQ · Intelligent Information Retrieval</span>
+        <span>Powered by Flask, BM25, TF-IDF and Hybrid RRF</span>
+    </footer>
+</div>
+
+<div id="documentModal" class="document-modal hidden"
+     role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="document-panel">
+        <button id="closeModal" class="modal-close"
+                type="button" aria-label="Close document">×</button>
+        <span id="modalCategory" class="category-badge"></span>
+        <h2 id="modalTitle"></h2>
+        <p id="modalId" class="document-id"></p>
+        <div class="document-divider"></div>
+        <pre id="modalContent" class="document-content"></pre>
+    </div>
+</div>
+
+<script>
+const searchForm = document.getElementById("searchForm");
+const searchInput = document.getElementById("searchInput");
+const algorithmSelect = document.getElementById("algorithm");
+const suggestionsBox = document.getElementById("suggestions");
+const resultsBox = document.getElementById("results");
+const resultsInfo = document.getElementById("resultsInfo");
+const searchTime = document.getElementById("searchTime");
+const pagination = document.getElementById("pagination");
+const loading = document.getElementById("loading");
+const searchButton = document.getElementById("searchButton");
+const modal = document.getElementById("documentModal");
+const closeModalButton = document.getElementById("closeModal");
+
+let suggestionTimer;
+let searchController = null;
+let suggestionController = null;
+let lastFocusedElement = null;
+
+function element(tag, className = "", text = "") {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    node.textContent = String(text);
+    return node;
+}
+
+function hideSuggestions() {
+    suggestionsBox.classList.add("hidden");
+    suggestionsBox.replaceChildren();
+}
+
+async function loadStats() {
+    try {
+        const response = await fetch("/api/stats");
+        if (!response.ok) throw new Error("Stats unavailable");
+        const data = await response.json();
+        document.getElementById("documentCount").textContent =
+            Number(data.documents).toLocaleString();
+        document.getElementById("categoryCount").textContent =
+            data.categories;
+    } catch (error) {
+        console.error("Statistics error:", error);
+    }
+}
+
+async function loadSuggestions() {
+    const query = searchInput.value.trim();
+    if (suggestionController) suggestionController.abort();
+
+    if (query.length < 2) {
+        hideSuggestions();
+        return;
+    }
+
+    const controller = new AbortController();
+    suggestionController = controller;
+
+    try {
+        const response = await fetch(
+            `/api/suggestions?q=${encodeURIComponent(query)}`,
+            { signal: controller.signal }
+        );
+        if (!response.ok) throw new Error("Suggestions unavailable");
+
+        const suggestions = await response.json();
+        if (controller.signal.aborted ||
+            searchInput.value.trim() !== query) return;
+
+        suggestionsBox.replaceChildren();
+
+        for (const suggestion of suggestions) {
+            const button = element("button", "suggestion-item", suggestion);
+            button.type = "button";
+            button.addEventListener("click", () => {
+                searchInput.value = suggestion;
+                hideSuggestions();
+                performSearch(1);
+            });
+            suggestionsBox.appendChild(button);
+        }
+
+        suggestionsBox.classList.toggle("hidden", suggestions.length === 0);
+    } catch (error) {
+        if (error.name !== "AbortError") {
+            console.error(error);
+            hideSuggestions();
+        }
+    }
+}
+
+function showMessage(title, message) {
+    resultsBox.replaceChildren();
+    const container = element("div", "empty-state");
+    container.append(
+        element("div", "empty-icon", "⌕"),
+        element("h3", "", title),
+        element("p", "", message)
+    );
+    resultsBox.appendChild(container);
+}
+
+function highlightText(text, query) {
+    const fragment = document.createDocumentFragment();
+    const terms = [...new Set(
+        (query.toLowerCase().match(/\w+/g) || [])
+            .filter(term => term.length >= 2)
+    )];
+
+    if (!terms.length) {
+        fragment.appendChild(document.createTextNode(text));
+        return fragment;
+    }
+
+    const escaped = terms.map(term =>
+        term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    );
+
+    const regex = new RegExp(`(${escaped.join("|")})`, "gi");
+    let lastIndex = 0;
+
+    for (const match of text.matchAll(regex)) {
+        fragment.appendChild(
+            document.createTextNode(text.slice(lastIndex, match.index))
+        );
+
+        const mark = document.createElement("mark");
+        mark.textContent = match[0];
+        fragment.appendChild(mark);
+        lastIndex = match.index + match[0].length;
+    }
+
+    fragment.appendChild(
+        document.createTextNode(text.slice(lastIndex))
+    );
+    return fragment;
+}
+
+function renderResults(data) {
+    resultsBox.replaceChildren();
+
+    const name = data.algorithm === "hybrid"
+        ? "HYBRID (BM25 + TF-IDF)"
+        : data.algorithm.toUpperCase();
+
+    resultsInfo.textContent =
+        `${data.total} ranked results for "${data.query}" using ${name}`;
+    searchTime.textContent = `${data.time_ms} ms`;
+
+    if (!data.results.length) {
+        showMessage("No results found", "Try different search keywords.");
+        pagination.classList.add("hidden");
+        return;
+    }
+
+    for (const doc of data.results) {
+        const card = element("article", "result-card");
+        const top = element("div", "result-top");
+
+        top.append(
+            element("span", "category-badge", doc.category),
+            element("span", "score",
+                `Score: ${Number(doc.score).toFixed(6)}`)
+        );
+
+        const title = element("button", "result-title", doc.title);
+        title.type = "button";
+        title.addEventListener("click", () => openDocument(doc.id));
+
+        const snippet = element("p", "result-snippet");
+        snippet.appendChild(highlightText(doc.snippet || "", data.query));
+
+        const bottom = element(
+            "div", "result-bottom", `Document ID: ${doc.id}`
+        );
+
+        card.append(top, title, snippet, bottom);
+        resultsBox.appendChild(card);
+    }
+
+    renderPagination(data.page, data.pages);
+}
+
+function renderPagination(page, pages) {
+    pagination.replaceChildren();
+
+    if (pages <= 1) {
+        pagination.classList.add("hidden");
+        return;
+    }
+
+    pagination.classList.remove("hidden");
+
+    const previous = element("button", "page-button", "← Previous");
+    previous.type = "button";
+    previous.disabled = page <= 1;
+    previous.addEventListener("click", () => performSearch(page - 1));
+
+    const indicator = element(
+        "span", "page-indicator", `Page ${page} of ${pages}`
+    );
+
+    const next = element("button", "page-button", "Next →");
+    next.type = "button";
+    next.disabled = page >= pages;
+    next.addEventListener("click", () => performSearch(page + 1));
+
+    pagination.append(previous, indicator, next);
+}
+
+async function performSearch(page = 1) {
+    const query = searchInput.value.trim();
+
+    if (!query) {
+        searchInput.focus();
+        return;
+    }
+
+    if (searchController) searchController.abort();
+
+    const controller = new AbortController();
+    searchController = controller;
+
+    hideSuggestions();
+    loading.classList.remove("hidden");
+    searchButton.disabled = true;
+    pagination.classList.add("hidden");
+
+    const params = new URLSearchParams({
+        q: query,
+        algorithm: algorithmSelect.value,
+        page: String(page)
+    });
+
+    try {
+        const response = await fetch(
+            `/api/search?${params.toString()}`,
+            { signal: controller.signal }
+        );
+
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+        const data = await response.json();
+        if (controller.signal.aborted) return;
+
+        renderResults(data);
+
+        if (page > 1) {
+            document.querySelector(".results-section")
+                .scrollIntoView({ behavior: "smooth" });
+        }
+    } catch (error) {
+        if (error.name !== "AbortError") {
+            console.error("Search error:", error);
+            resultsInfo.textContent = "Search failed";
+            searchTime.textContent = "";
+            showMessage("Search unavailable", "Please try again.");
+        }
+    } finally {
+        if (searchController === controller) {
+            loading.classList.add("hidden");
+            searchButton.disabled = false;
+            searchController = null;
+        }
+    }
+}
+
+async function openDocument(documentId) {
+    try {
+        const response = await fetch(
+            `/api/document/${encodeURIComponent(documentId)}`
+        );
+
+        if (!response.ok) {
+            throw new Error(`Document request failed: ${response.status}`);
+        }
+
+        const doc = await response.json();
+
+        document.getElementById("modalTitle").textContent = doc.title;
+        document.getElementById("modalCategory").textContent = doc.category;
+        document.getElementById("modalId").textContent =
+            `Document ID: ${doc.id}`;
+        document.getElementById("modalContent").textContent = doc.content;
+
+        lastFocusedElement = document.activeElement;
+        modal.classList.remove("hidden");
+        document.body.classList.add("modal-open");
+        closeModalButton.focus();
+
+    } catch (error) {
+        console.error("Document error:", error);
+        alert("Unable to open the document. Check the Flask terminal.");
+    }
+}
+
+function closeDocument() {
+    modal.classList.add("hidden");
+    document.body.classList.remove("modal-open");
+
+    if (lastFocusedElement && lastFocusedElement.isConnected) {
+        lastFocusedElement.focus();
+    }
+}
+
+closeModalButton.addEventListener("click", closeDocument);
+
+modal.addEventListener("click", event => {
+    if (event.target === modal) closeDocument();
+});
+
+document.addEventListener("keydown", event => {
+    if (modal.classList.contains("hidden")) return;
+
+    if (event.key === "Escape") {
+        closeDocument();
+    }
+
+    if (event.key === "Tab") {
+        event.preventDefault();
+        closeModalButton.focus();
+    }
+});
+
+searchForm.addEventListener("submit", event => {
+    event.preventDefault();
+    performSearch(1);
+});
+
+searchInput.addEventListener("input", () => {
+    clearTimeout(suggestionTimer);
+    suggestionTimer = setTimeout(loadSuggestions, 250);
+});
+
+algorithmSelect.addEventListener("change", () => {
+    if (searchInput.value.trim()) performSearch(1);
+});
+
+document.querySelectorAll(".topic").forEach(button => {
+    button.addEventListener("click", () => {
+        searchInput.value = button.dataset.query;
+        performSearch(1);
+    });
+});
+
+document.addEventListener("click", event => {
+    if (!event.target.closest(".input-container")) hideSuggestions();
+});
+
+loadStats();
+</script>
+</body>
+</html>
