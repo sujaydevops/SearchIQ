@@ -1,6 +1,6 @@
-
 import json
 import time
+
 import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
 
@@ -24,7 +24,7 @@ class SearchEngine:
             min_df=2,
             max_df=0.95,
             sublinear_tf=True,
-            dtype=np.float32
+            dtype=np.float32,
         )
 
         self.matrix = self.vectorizer.fit_transform(texts)
@@ -48,10 +48,9 @@ class SearchEngine:
             if scores[index] <= 0:
                 continue
 
-            results.append({
-                **self.documents[index],
-                "score": round(float(scores[index]), 6)
-            })
+            results.append(
+                {**self.documents[index], "score": round(float(scores[index]), 6)}
+            )
 
-        print(f"TF-IDF search: {(time.perf_counter()-start)*1000:.2f} ms")
+        print(f"TF-IDF search: {(time.perf_counter() - start) * 1000:.2f} ms")
         return results
