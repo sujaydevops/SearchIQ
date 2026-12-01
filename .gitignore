@@ -10,3 +10,24 @@ __pycache__/
 documents.json
 *.log
 .pytest_cache/
+
+# python development tools
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+
+#Test Coverage
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Build artifacts
+build/
+dist/
+*.eggs/
+*.egg-info/
+
+# Temporary files
+*.tmp
+*.bak
